@@ -97,6 +97,18 @@ done
 for s in ffmpeg-smoke exiftool-smoke; do
   placeholder_case "$s" "PASS ${s}_not_created_yet"
 done
+# ffmpeg-smoke on a node without the build toolchain is a passing skip, not a red suite.
+new_tree; tree="$T"
+mkdir -p "$tree/ffmpeg" "$tree/emptybin"
+: > "$tree/ffmpeg/build.sh"
+for tool in uname dirname; do ln -s "$(command -v "$tool")" "$tree/emptybin/$tool"; done
+out="$(V3_ROOT="$tree" PATH="$tree/emptybin" "$BASH" "$here/suite.sh" ffmpeg-smoke 2>&1)"; rc=$?
+if [ "$rc" -eq 0 ] && contains "$out" "PASS ffmpeg-smoke_skipped_toolchain_missing"; then
+  pass "suite.sh ffmpeg-smoke skips with a pass when the build toolchain is missing"
+else
+  fail "suite.sh ffmpeg-smoke skips with a pass when the build toolchain is missing" "rc=$rc $out"
+fi
+
 placeholder_case ios-kit-test "Test Case '-[Placeholder.Placeholder testNotCreatedYet]' passed (0.001 seconds)."
 
 for pair in "kotlin-test:mason-desktop-results.xml" "android-test:mason-android-results.xml"; do
@@ -327,7 +339,14 @@ case "$(uname -s):$(uname -m)" in
 esac
 stub_script ffmpeg/build.sh 'echo "PASS stub_build"'
 stub_script ffmpeg/smoke_test.sh 'echo "PASS stub_smoke"'
-out="$(run_suite ffmpeg-smoke)"; rc=$?
+# Stub build tools, so the case does not depend on the node's toolchain (suite.sh skips without it).
+toolstubs="$work/tool-stub-bin"
+mkdir -p "$toolstubs"
+for tool in git curl make cmake meson ninja; do
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$toolstubs/$tool"
+  chmod +x "$toolstubs/$tool"
+done
+out="$(run_suite ffmpeg-smoke PATH="$toolstubs:$stubs:$PATH")"; rc=$?
 if [ "$rc" -eq 0 ] && grep -q "^build.sh --jobs 8 $native\$" "$calls" \
    && grep -q "^smoke_test.sh --target $native $t/ffmpeg/dist/$native\$" "$calls" \
    && contains "$out" "PASS stub_smoke"; then
@@ -618,6 +637,66 @@ expect "check-test-names ignores build directories listed in v3/.gitignore" \
 # The real tree: --completed passes on the bootstrap tree.
 out="$($names --completed 2>&1)"; rc=$?
 expect "check-test-names --completed passes on the real tree" "$rc" "rc=$rc $out"
+
+
+# ------------------------------------------------- ffmpeg dependency cache (lib/common.sh)
+
+# cache_case <script>: runs a script in a subshell that has sourced common.sh. Every case uses
+# a temporary cache root (TRD_FFMPEG_CACHE), never the owner's ~/.cache/trd-ffmpeg.
+cache_case() {
+  ( set -euo pipefail
+    . "$real_v3/ffmpeg/lib/common.sh"
+    TARGET=macos-x64; T_ENV_KEY=env1
+    # shellcheck disable=SC2034
+    LOG_DIR="$cw/logs"; calls_file="$cw/recipe-calls"
+    PREFIX="${PREFIX_OVERRIDE:-$cw/prefix-a}"
+    stub_recipe() {
+      echo x >> "$calls_file"
+      mkdir -p "$PREFIX/lib/pkgconfig" "$PREFIX/include"
+      printf 'bin\n' > "$PREFIX/lib/libstub.a"
+      printf 'prefix=%s\nName: stub\n' "$PREFIX" > "$PREFIX/lib/pkgconfig/stub.pc"
+    }
+    CACHE_STEPS=" x264 "
+    eval "$1" ) 2>&1
+}
+cache_new() { counter=$((counter + 1)); cw="$work/cache$counter"; mkdir -p "$cw"; export TRD_FFMPEG_CACHE="$cw/cache"; }
+ncalls() { if [ -f "$cw/recipe-calls" ]; then wc -l < "$cw/recipe-calls" | tr -d ' '; else echo 0; fi; }
+
+cache_new
+out="$(cache_case 'run_step x264 stub_recipe k1')"; rc=$?
+tars="$(ls "$cw/cache/macos-x64" 2>/dev/null | grep -c '^x264-.*\.tar$')"
+expect "run_step populates the cache under the cache root after a build" \
+  "$([ "$rc" -eq 0 ] && [ "$tars" = 1 ] && [ "$(ncalls)" = 1 ] && [ -z "$(ls -A "$cw/cache/macos-x64" | grep '^\.')" ] && echo 0 || echo 1)" "rc=$rc $out"
+
+out="$(PREFIX_OVERRIDE="$cw/prefix-b" cache_case 'run_step x264 stub_recipe k1')"; rc=$?
+expect "run_step restores a dependency step from the cache" \
+  "$([ "$rc" -eq 0 ] && [ "$(ncalls)" = 1 ] && [ -f "$cw/prefix-b/lib/libstub.a" ] && [ -s "$cw/prefix-b/.stamps/x264" ] && contains "$out" "restored from cache" && echo 0 || echo 1)" "rc=$rc calls=$(ncalls) $out"
+expect "restoring into a different prefix rewrites the prefix in .pc files" \
+  "$([ "$(head -n 1 "$cw/prefix-b/lib/pkgconfig/stub.pc")" = "prefix=$cw/prefix-b" ] && echo 0 || echo 1)" "$(cat "$cw/prefix-b/lib/pkgconfig/stub.pc")"
+
+out="$(PREFIX_OVERRIDE="$cw/prefix-c" cache_case 'run_step x264 stub_recipe k2')"; rc=$?
+expect "a changed key rebuilds" \
+  "$([ "$rc" -eq 0 ] && [ "$(ncalls)" = 2 ] && echo 0 || echo 1)" "rc=$rc calls=$(ncalls) $out"
+
+cache_new
+cache_case 'run_step x264 stub_recipe k1' >/dev/null
+for f in "$cw"/cache/macos-x64/x264-*.tar; do printf 'garbage' > "$f"; done
+out="$(PREFIX_OVERRIDE="$cw/prefix-d" cache_case 'run_step x264 stub_recipe k1')"; rc=$?
+expect "a corrupt cache entry falls back to building" \
+  "$([ "$rc" -eq 0 ] && [ "$(ncalls)" = 2 ] && [ -f "$cw/prefix-d/lib/libstub.a" ] && echo 0 || echo 1)" "rc=$rc calls=$(ncalls) $out"
+
+cache_new
+export TRD_FFMPEG_CACHE=off
+out="$(cache_case 'run_step x264 stub_recipe k1')"; rc=$?
+out2="$(PREFIX_OVERRIDE="$cw/prefix-e" cache_case 'run_step x264 stub_recipe k1')"
+expect "TRD_FFMPEG_CACHE=off neither reads nor writes the cache" \
+  "$([ "$rc" -eq 0 ] && [ "$(ncalls)" = 2 ] && [ ! -e "$cw/cache" ] && [ ! -e "$cw/off" ] && echo 0 || echo 1)" "rc=$rc calls=$(ncalls) $out $out2"
+
+cache_new
+cache_case 'run_step other stub_recipe k1' >/dev/null
+expect "a step not in CACHE_STEPS is not cached" \
+  "$([ ! -e "$cw/cache" ] && echo 0 || echo 1)"
+unset TRD_FFMPEG_CACHE
 
 echo "# $passes passed, $failures failed" >&2
 [ "$failures" -eq 0 ]

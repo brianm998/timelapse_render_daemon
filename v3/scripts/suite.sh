@@ -127,6 +127,17 @@ case "$suite" in
   ffmpeg-smoke)
     if ! need ffmpeg/build.sh; then placeholder smoke; exit 0; fi
     target="$(native_ffmpeg_target)"
+    # A node without the build toolchain cannot build FFmpeg at all; say so as a passing skip
+    # instead of failing every change that touches v3/ffmpeg (build.sh's preflight would die).
+    missing=""
+    for tool in git curl make cmake meson ninja; do
+      command -v "$tool" >/dev/null 2>&1 || missing="$missing $tool"
+    done
+    if [ -n "$missing" ]; then
+      echo "ffmpeg-smoke: build toolchain missing on this node:$missing"
+      echo "PASS ${suite}_skipped_toolchain_missing"
+      exit 0
+    fi
     bash "$V3_ROOT/ffmpeg/build.sh" --jobs "${TRD_FFMPEG_JOBS:-8}" "$target"
     exec bash "$V3_ROOT/ffmpeg/smoke_test.sh" --target "$target" "$V3_ROOT/ffmpeg/dist/$target" ;;
   exiftool-smoke)

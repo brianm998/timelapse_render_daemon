@@ -119,6 +119,88 @@ fetch_git_sparse() {
     touch "$dir/.sparse-$(printf '%s' "$*" | tr -c 'A-Za-z0-9' _)"
 }
 
+# ── dependency cache ─────────────────────────────────────────────────────────
+# A step listed in $CACHE_STEPS has the files it installs into $PREFIX saved to a cache outside
+# the worktree, keyed by the step's run_step key, so a fresh worktree restores it instead of
+# rebuilding (x265's NASM objects alone take minutes each).  TRD_FFMPEG_CACHE=off disables it.
+# A cache problem is only ever a warning: the step then builds normally.
+CACHE_STEPS=" x264 x265 dav1d svtav1 libvpx "
+
+# cache_dir: prints <cache root>/<target>, or nothing when the cache is off.
+cache_dir() {
+    local root="${TRD_FFMPEG_CACHE:-${XDG_CACHE_HOME:-${HOME:-}/.cache}/trd-ffmpeg}"
+    [ "$root" = off ] && return 0
+    [ -n "${HOME:-}${TRD_FFMPEG_CACHE:-}${XDG_CACHE_HOME:-}" ] || return 0
+    printf '%s/%s\n' "$root" "$TARGET"
+}
+
+cache_wants() {
+    [ -n "$(cache_dir)" ] && case "$CACHE_STEPS" in *" $1 "*) return 0 ;; esac
+    return 1
+}
+
+# sed replacement text for a literal string
+sed_escape() { printf '%s' "$1" | sed 's/[\\&|]/\\&/g'; }
+
+# cache_rewrite <dir> <from> <to>: replaces <from> by <to> in the text files under <dir>.
+cache_rewrite() {
+    local dir=$1 from to f
+    from=$(printf '%s' "$2" | sed 's/[][\\.*^$|]/\\&/g')
+    to=$(sed_escape "$3")
+    find "$dir" -type f \( -name '*.pc' -o -name '*.cmake' -o -name '*.la' -o -name '*.h' \) | while IFS= read -r f; do
+        if grep -q -F -- "$2" "$f" 2>/dev/null; then
+            sed -i.trdbak "s|$from|$to|g" "$f" && rm -f "$f.trdbak"
+        fi
+    done
+}
+
+# cache_snapshot <file>: lists the files and links in $PREFIX (not .stamps), sorted.
+cache_snapshot() {
+    ( cd "$PREFIX" && find . -path ./.stamps -prune -o \( -type f -o -type l \) -print | LC_ALL=C sort ) > "$1"
+}
+
+# cache_save <name> <key> <before-snapshot>
+cache_save() {
+    local name=$1 key=$2 before=$3 dir stage list tmp
+    dir=$(cache_dir)
+    [ -n "$dir" ] || return 0
+    stage=$(mktemp -d "${TMPDIR:-/tmp}/trd-cache-stage.XXXXXX") || return 1
+    list="$stage.list"
+    cache_snapshot "$stage.after" && LC_ALL=C comm -13 "$before" "$stage.after" > "$list"
+    if [ ! -s "$list" ]; then rm -rf "$stage" "$stage.after" "$list"; return 0; fi
+    mkdir -p "$dir" || { rm -rf "$stage" "$stage.after" "$list"; return 1; }
+    tmp="$dir/.$name-$key.$$.tmp"
+    if tar -C "$PREFIX" -cf - -T "$list" | tar -C "$stage" -xf - \
+       && cache_rewrite "$stage" "$PREFIX" @TRD_PREFIX@ \
+       && tar -C "$stage" -cf "$tmp" . \
+       && mv -f "$tmp" "$dir/$name-$key.tar"; then
+        rm -rf "$stage" "$stage.after" "$list"
+        return 0
+    fi
+    rm -rf "$stage" "$stage.after" "$list" "$tmp"
+    return 1
+}
+
+# cache_restore <name> <key>: 0 when the step's files were restored into $PREFIX.
+cache_restore() {
+    local name=$1 key=$2 dir file stage
+    dir=$(cache_dir)
+    [ -n "$dir" ] || return 1
+    file="$dir/$name-$key.tar"
+    [ -f "$file" ] || return 1
+    stage=$(mktemp -d "${TMPDIR:-/tmp}/trd-cache-stage.XXXXXX") || return 1
+    if tar -C "$stage" -xf "$file" 2>/dev/null \
+       && cache_rewrite "$stage" @TRD_PREFIX@ "$PREFIX" \
+       && mkdir -p "$PREFIX" \
+       && tar -C "$stage" -cf - . | tar -C "$PREFIX" -xf -; then
+        rm -rf "$stage"
+        return 0
+    fi
+    rm -rf "$stage"
+    warn "$name: cache entry $file is unusable; building"
+    return 1
+}
+
 # run_step <name> <function> [extra stamp input...]
 #
 # Runs <function> in a subshell with `set -e`, logging to $LOG_DIR, unless the step's stamp in
@@ -137,8 +219,20 @@ run_step() {
         return 0
     fi
 
-    log "$name: building (log: $log_file)"
     mkdir -p "$LOG_DIR" "$PREFIX/.stamps"
+    local cached=0 before=""
+    if cache_wants "$name"; then
+        cached=1
+        if cache_restore "$name" "$key"; then
+            log "$name: restored from cache"
+            printf '%s\n' "$key" > "$stamp"
+            return 0
+        fi
+        before="$LOG_DIR/.$TARGET-$name.before"
+        cache_snapshot "$before" || cached=0
+    fi
+
+    log "$name: building (log: $log_file)"
     local rc
     set +e
     if [ -n "${FFMPEG_BUILD_VERBOSE:-}" ]; then
@@ -152,6 +246,10 @@ run_step() {
     if [ "$rc" -ne 0 ]; then
         [ -n "${FFMPEG_BUILD_VERBOSE:-}" ] || { echo "---- last 60 lines of $log_file ----" >&2; tail -n 60 "$log_file" >&2; }
         die "$name failed (exit $rc); full log: $log_file"
+    fi
+    if [ "$cached" = 1 ]; then
+        cache_save "$name" "$key" "$before" || warn "$name: could not save to the cache"
+        rm -f "$before"
     fi
     printf '%s\n' "$key" > "$stamp"
 }
