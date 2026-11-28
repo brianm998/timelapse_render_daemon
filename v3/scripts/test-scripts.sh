@@ -339,7 +339,14 @@ case "$(uname -s):$(uname -m)" in
 esac
 stub_script ffmpeg/build.sh 'echo "PASS stub_build"'
 stub_script ffmpeg/smoke_test.sh 'echo "PASS stub_smoke"'
-out="$(run_suite ffmpeg-smoke)"; rc=$?
+# Stub build tools, so the case does not depend on the node's toolchain (suite.sh skips without it).
+toolstubs="$work/tool-stub-bin"
+mkdir -p "$toolstubs"
+for tool in git curl make cmake meson ninja; do
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$toolstubs/$tool"
+  chmod +x "$toolstubs/$tool"
+done
+out="$(run_suite ffmpeg-smoke PATH="$toolstubs:$stubs:$PATH")"; rc=$?
 if [ "$rc" -eq 0 ] && grep -q "^build.sh --jobs 8 $native\$" "$calls" \
    && grep -q "^smoke_test.sh --target $native $t/ffmpeg/dist/$native\$" "$calls" \
    && contains "$out" "PASS stub_smoke"; then
