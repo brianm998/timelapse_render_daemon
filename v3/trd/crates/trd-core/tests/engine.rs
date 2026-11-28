@@ -188,10 +188,21 @@ fn tool(name: &'static str, command: Option<ToolCommand>) -> ResolvedTool {
 
 /// A stand-in exiftool: a shell script that waits until `release` exists, then prints one CSV row,
 /// so every collected histogram names one tag value. The script ignores its arguments.
+///
+/// The engine runs it on a `spawn_blocking` thread, and the test's runtime waits for every such
+/// thread when it is dropped. So a held collection must end once the test is over even if nothing
+/// released it: the script gives up (and fails) when the fixture's directory is gone, which happens
+/// as the test's `World` drops, or after [`HANG_GUARD`] at the latest.
 fn exif_tool(release: &Path) -> ToolCommand {
+    let fixture = release.parent().expect("the fixture directory");
+    let polls = HANG_GUARD.as_millis() / 50;
     let script = format!(
-        "while [ ! -f '{}' ]; do sleep 0.05; done; printf 'SourceFile,Model\\nx,Model-A\\n'",
-        release.display()
+        "n=0; while [ ! -f '{release}' ]; do \
+         if [ ! -d '{fixture}' ] || [ $n -ge {polls} ]; then exit 1; fi; \
+         n=$((n + 1)); sleep 0.05; done; \
+         printf 'SourceFile,Model\\nx,Model-A\\n'",
+        release = release.display(),
+        fixture = fixture.display(),
     );
     ToolCommand {
         program: "/bin/sh".into(),
@@ -1393,8 +1404,10 @@ async fn switch_scans_the_new_folders() {
         1,
         "the render that was running is not stopped"
     );
-    // Let S1's fake ffmpeg finish, so it does not outlive the test.
+    // Let S1's fake ffmpeg and the held EXIF collections of S1 and Qb finish, so they do not
+    // outlive the test (the runtime waits for the collections' threads when it drops).
     fs::write(&w.paths.release_render, b"").expect("the render release");
+    fs::write(&w.paths.release_exif, b"").expect("the EXIF release");
 }
 
 #[tokio::test]

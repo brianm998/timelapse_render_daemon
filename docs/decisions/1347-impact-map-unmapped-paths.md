@@ -14,3 +14,10 @@ the build would still be wasted work); a shared prebuilt dependency cache across
 (larger, separate task).
 
 Reopen if `ffmpeg-smoke` still times out for a change under `v3/ffmpeg/`.
+
+Also fixed here, because this task's own test rounds hit it: `trd-test` hung in
+`switch_scans_the_new_folders` (task 1330). S1 and Qb are complete, so the engine started EXIF
+collections on `spawn_blocking` threads; the test's stand-in exiftool waited for `release-exif`,
+which the test never wrote, and the tokio runtime waits for blocking threads when it drops. The
+test now writes the release, and the stand-in gives up once the fixture directory is gone or after
+the hang guard, so a held collection can no longer outlive any test.
