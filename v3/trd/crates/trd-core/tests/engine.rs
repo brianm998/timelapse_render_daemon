@@ -1360,7 +1360,10 @@ fn second_config(w: &World) -> PathBuf {
 
 #[tokio::test]
 async fn switch_scans_the_new_folders() {
-    let mut w = World::new(Opts::default());
+    let mut w = World::new(Opts {
+        exif_released: true,
+        ..Opts::default()
+    });
     // S1 renders (held); Qb is complete and queued behind it.
     w.add_raw("S1", 5);
     w.set_export("S1", 5);
@@ -1404,10 +1407,8 @@ async fn switch_scans_the_new_folders() {
         1,
         "the render that was running is not stopped"
     );
-    // Let S1's fake ffmpeg and the held EXIF collections of S1 and Qb finish, so they do not
-    // outlive the test (the runtime waits for the collections' threads when it drops).
+    // Let S1's fake ffmpeg finish, so it does not outlive the test.
     fs::write(&w.paths.release_render, b"").expect("the render release");
-    fs::write(&w.paths.release_exif, b"").expect("the EXIF release");
 }
 
 #[tokio::test]
