@@ -606,13 +606,20 @@ Recently rendered (newest 1 of 12)
             .into_inner();
         assert!(!snapshot.global_pause);
 
-        // A rescan runs a scan: the snapshot's last scan completes later than before it.
-        let before = snapshot_where(&mut grpc, |snapshot| snapshot.last_scan_completed_ms > 0)
-            .await
-            .last_scan_completed_ms;
+        // A rescan finds what changed on disk. A scan that changes nothing publishes no snapshot,
+        // so scan timing cannot be waited on: add a sequence and wait for it to appear.
+        let added = "LRT_0002";
+        let source = fixture.path("source").join(added);
+        let export = fixture.path("export").join(added);
+        fs::create_dir_all(&source).expect("the source folder");
+        fs::create_dir_all(&export).expect("the export folder");
+        for frame in 1..=3 {
+            fs::write(source.join(format!("frame_{frame:04}.tif")), b"raw").expect("a frame");
+        }
+        fs::write(export.join("frame_0001.tif"), b"out").expect("a frame");
         assert_success(&client(&address, &["rescan"]));
         snapshot_where(&mut grpc, |snapshot| {
-            snapshot.last_scan_completed_ms > before
+            snapshot.in_progress.iter().any(|card| card.name == added)
         })
         .await;
 
