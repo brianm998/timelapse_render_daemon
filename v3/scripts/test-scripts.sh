@@ -97,6 +97,18 @@ done
 for s in ffmpeg-smoke exiftool-smoke; do
   placeholder_case "$s" "PASS ${s}_not_created_yet"
 done
+# ffmpeg-smoke on a node without the build toolchain is a passing skip, not a red suite.
+new_tree; tree="$T"
+mkdir -p "$tree/ffmpeg" "$tree/emptybin"
+: > "$tree/ffmpeg/build.sh"
+for tool in uname dirname; do ln -s "$(command -v "$tool")" "$tree/emptybin/$tool"; done
+out="$(V3_ROOT="$tree" PATH="$tree/emptybin" "$BASH" "$here/suite.sh" ffmpeg-smoke 2>&1)"; rc=$?
+if [ "$rc" -eq 0 ] && contains "$out" "PASS ffmpeg-smoke_skipped_toolchain_missing"; then
+  pass "suite.sh ffmpeg-smoke skips with a pass when the build toolchain is missing"
+else
+  fail "suite.sh ffmpeg-smoke skips with a pass when the build toolchain is missing" "rc=$rc $out"
+fi
+
 placeholder_case ios-kit-test "Test Case '-[Placeholder.Placeholder testNotCreatedYet]' passed (0.001 seconds)."
 
 for pair in "kotlin-test:mason-desktop-results.xml" "android-test:mason-android-results.xml"; do
