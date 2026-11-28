@@ -77,6 +77,19 @@ Results go to `v3/ffmpeg/dist/<target>/` (`ffmpeg`, `ffprobe`, `LICENSE-ffmpeg.t
 sources and build trees go to `v3/ffmpeg/.work/` (both git-ignored). Steps are stamped, so a re-run
 only rebuilds what changed. `make -C v3/ffmpeg run` builds the native target and smoke-tests it.
 
+### The dependency cache
+
+A fresh worktree has an empty `.work/`, and building x265 from scratch is slow (NASM 3.02 needs
+minutes per `ipfilter16.asm` file). So the files that the x264, x265, dav1d, SVT-AV1 and libvpx
+steps install are also saved to `~/.cache/trd-ffmpeg/<target>/<step>-<key>.tar` (`$XDG_CACHE_HOME`
+is honoured), keyed by the step's stamp key: its recipe text, the toolchain, the pinned input and
+the NASM version. A step whose entry exists is restored instead of built, with the prefix paths in
+`.pc`, `.cmake`, `.la` and `.h` files rewritten for the new worktree. FFmpeg itself is not cached.
+`TRD_FFMPEG_CACHE=<dir>` moves the cache and `TRD_FFMPEG_CACHE=off` disables reading and writing;
+a missing or corrupt entry just builds. The cache is only useful once it is warm: run
+`./v3/ffmpeg/build.sh` once (and wait for it), and later worktrees reuse the result. Delete the
+directory to clear it.
+
 Prerequisites: a C/C++ compiler, `git`, `curl`, `make`, `cmake`, `meson`, `ninja`, `pkg-config`, and `nasm` for
 x86_64 targets (without it the codecs fall back to C and encode several times slower).
 

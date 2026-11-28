@@ -113,12 +113,14 @@ preflight() {
 # The libraries FFmpeg links, and the steps that stamp them (the ones the ffmpeg step depends on).
 build_dependencies() {
     DEP_STEPS=""
-    run_step x264   build_x264   "$X264_COMMIT"
-    run_step x265   build_x265   "$X265_SHA256"
+    # a different NASM can assemble differently, so it is part of the cache key
+    NASM_KEY="nasm: $(nasm -v 2>/dev/null | head -n 1)"
+    run_step x264   build_x264   "$X264_COMMIT" "$NASM_KEY"
+    run_step x265   build_x265   "$X265_SHA256" "$NASM_KEY"
     DEP_STEPS="x264 x265"
-    run_step dav1d  build_dav1d  "$DAV1D_SHA256"
-    run_step svtav1 build_svtav1 "$SVTAV1_COMMIT"
-    run_step libvpx build_libvpx "$LIBVPX_COMMIT"
+    run_step dav1d  build_dav1d  "$DAV1D_SHA256" "$NASM_KEY"
+    run_step svtav1 build_svtav1 "$SVTAV1_COMMIT" "$NASM_KEY"
+    run_step libvpx build_libvpx "$LIBVPX_COMMIT" "$NASM_KEY"
     DEP_STEPS="${DEP_STEPS:+$DEP_STEPS }dav1d svtav1 libvpx"
 
     # the GPU headers this target's FFmpeg is configured with (see targets.sh)
