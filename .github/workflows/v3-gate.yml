@@ -51,11 +51,10 @@ jobs:
   trd:
     name: trd (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    # A hang here holds a runner until GitHub's 6 h default cancels it. The Windows job's green
-    # run takes about 2 min for the trd step (TASK-1112), plus checkout and cache setup, so 20
-    # minutes is a generous bound. The other platforms keep GitHub's 6 h default (360 minutes)
-    # so only the Windows job changes.
-    timeout-minutes: ${{ matrix.os == 'windows-2022' && 20 || 360 }}
+    # A hang here holds a runner until the timeout. Green runs take a few minutes for the trd step
+    # (about 2 min on Windows, TASK-1112), so 40 minutes (20 on Windows) is about twice the green
+    # time with setup. Each test also has a 120 s deadline from v3/trd/.config/nextest.toml.
+    timeout-minutes: ${{ matrix.os == 'windows-2022' && 20 || 40 }}
     strategy:
       fail-fast: false
       matrix:
@@ -76,6 +75,10 @@ jobs:
         if: steps.present.outputs.exists == 'true'
         with:
           workspaces: v3/trd
+      - uses: taiki-e/install-action@v2
+        if: steps.present.outputs.exists == 'true'
+        with:
+          tool: cargo-nextest
       - name: trd checks and tests
         if: steps.present.outputs.exists == 'true'
         shell: bash
@@ -84,6 +87,7 @@ jobs:
   trd-coverage:
     name: trd coverage
     runs-on: ubuntu-24.04
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v5
       - name: Is the trd coverage script present
@@ -102,7 +106,7 @@ jobs:
       - uses: taiki-e/install-action@v2
         if: steps.present.outputs.exists == 'true'
         with:
-          tool: cargo-llvm-cov
+          tool: cargo-llvm-cov,cargo-nextest
       - name: Coverage floors
         if: steps.present.outputs.exists == 'true'
         run: bash v3/trd/scripts/coverage.sh

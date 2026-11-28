@@ -19,7 +19,9 @@ bash scripts/test-check-system-tests.sh
 bash scripts/check-system-tests.sh
 bash scripts/test-wait-for-trd.sh
 bash scripts/recover-build-script.sh cargo test --workspace --locked --no-run
-cargo test --workspace --locked
+# nextest fails a hung test with its name (.config/nextest.toml) but skips doctests.
+cargo nextest run --workspace --locked
+cargo test --workspace --doc --locked
 if [ "$(uname -s)" = Darwin ]; then
   # The macOS installer (TRD-24): the self-check assembles a bundle and a .pkg from stubs, and the
   # install scripts are tested with stub launchctl, stat and id.
