@@ -1637,6 +1637,18 @@ Impact map:
 ".github/**" = ["t0-workflows"]
 ".mason/**" = ["t0-workflows", "t0-mason"]
 "CLAUDE.md" = []
+"README.md" = []
+"*.md" = []
+"docs/**" = []
+"scripts/**" = []
+"rewrite/**" = []
+"inc/**" = []
+"timelapse_render_daemon" = []
+"video_metadata_tool" = []
+"*.json" = []
+"*.pl" = []
+"*.sh" = []
+"EXPORT_PLUGIN" = []
 ```
 
 ### 11.4 `.mason/landing.toml`
