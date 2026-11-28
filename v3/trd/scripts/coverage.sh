@@ -11,5 +11,5 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 python3 -I scripts/test_coverage.py
 rustup component add llvm-tools-preview
-cargo llvm-cov --workspace --locked --json --output-path target/llvm-cov.json
+cargo llvm-cov nextest --workspace --locked --json --output-path target/llvm-cov.json
 python3 -I scripts/coverage.py target/llvm-cov.json coverage-floors.toml

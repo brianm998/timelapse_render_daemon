@@ -278,6 +278,19 @@ struct World {
     reader: Store,
     /// The real fake-ffmpeg child a foreign-render test started.
     foreign_child: Option<RunningProcess>,
+    /// Set by the Drop guard once it has written the release file.
+    released_on_drop: Arc<AtomicBool>,
+}
+
+/// Frees every held fake render when the fixture goes away, so a test that fails before its last
+/// line does not leave a fake ffmpeg running. `_dir` is dropped after this runs, so the directory
+/// still exists.
+impl Drop for World {
+    fn drop(&mut self) {
+        if fs::write(&self.paths.release_render, b"").is_ok() {
+            self.released_on_drop.store(true, Ordering::SeqCst);
+        }
+    }
 }
 
 impl World {
@@ -336,6 +349,7 @@ impl World {
             handle,
             reader: Store::open(&paths.data.join("trd.sqlite3")).expect("a reader"),
             foreign_child,
+            released_on_drop: Arc::new(AtomicBool::new(false)),
         };
         if opts.config {
             world.write_config(|_| {});
@@ -1556,5 +1570,27 @@ async fn switch_loads_the_new_backups_and_drops_the_old() {
     assert!(
         card(&w.snap(), "LRT_B1").is_none_or(|c| !c.raw_from_backup),
         "the old config's backup candidates are gone"
+    );
+}
+
+#[test]
+fn world_drop_releases_held_render_on_panic() {
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+    let flag = Arc::new(Mutex::new(None::<Arc<AtomicBool>>));
+    let seen = flag.clone();
+    let result = catch_unwind(AssertUnwindSafe(move || {
+        let w = World::new(Opts::default());
+        *seen.lock().unwrap() = Some(w.released_on_drop.clone());
+        assert!(
+            !w.released_on_drop.load(Ordering::SeqCst),
+            "held before the panic"
+        );
+        panic!("a test failing before its last line");
+    }));
+    assert!(result.is_err());
+    let released = flag.lock().unwrap().clone().expect("the guard flag");
+    assert!(
+        released.load(Ordering::SeqCst),
+        "the guard wrote the release file while unwinding"
     );
 }
