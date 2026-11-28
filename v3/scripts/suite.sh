@@ -127,7 +127,7 @@ case "$suite" in
   ffmpeg-smoke)
     if ! need ffmpeg/build.sh; then placeholder smoke; exit 0; fi
     target="$(native_ffmpeg_target)"
-    bash "$V3_ROOT/ffmpeg/build.sh" "$target"
+    bash "$V3_ROOT/ffmpeg/build.sh" --jobs "${TRD_FFMPEG_JOBS:-8}" "$target"
     exec bash "$V3_ROOT/ffmpeg/smoke_test.sh" --target "$target" "$V3_ROOT/ffmpeg/dist/$target" ;;
   exiftool-smoke)
     if ! need exiftool/fetch.sh; then placeholder smoke; exit 0; fi
