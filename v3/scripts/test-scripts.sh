@@ -328,7 +328,7 @@ esac
 stub_script ffmpeg/build.sh 'echo "PASS stub_build"'
 stub_script ffmpeg/smoke_test.sh 'echo "PASS stub_smoke"'
 out="$(run_suite ffmpeg-smoke)"; rc=$?
-if [ "$rc" -eq 0 ] && grep -q "^build.sh $native\$" "$calls" \
+if [ "$rc" -eq 0 ] && grep -q "^build.sh --jobs 8 $native\$" "$calls" \
    && grep -q "^smoke_test.sh --target $native $t/ffmpeg/dist/$native\$" "$calls" \
    && contains "$out" "PASS stub_smoke"; then
   pass "suite.sh ffmpeg-smoke builds and tests the native target ($native)"
