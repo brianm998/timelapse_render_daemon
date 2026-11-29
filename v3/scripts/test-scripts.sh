@@ -556,6 +556,15 @@ else
   fail "the Linux install job requires built packages and names a missing artifact"
 fi
 
+windows_job="$(sed -n '/^  trd-install-windows:/,/^  trd-live:$/p' "$wf" | sed -n '1,/Download the installer/p')"
+if contains "$windows_job" "needs.trd-packages.result == 'success'" \
+   && contains "$windows_job" "Check that the package artifact exists" \
+   && ! contains "$windows_job" 'fromJSON('; then
+  pass "the Windows install job requires built packages and names a missing artifact"
+else
+  fail "the Windows install job requires built packages and names a missing artifact"
+fi
+
 # A failed build job also leaves its dependants "skipped"; only build=false may skip the tests.
 if ! grep -qF '"success","skipped"' "$wf"; then
   pass "no v3-system-tests.yml job accepts a skipped package job as success"
