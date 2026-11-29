@@ -567,6 +567,15 @@ else
   fail "the macOS install job requires built packages and names a missing artifact"
 fi
 
+windows_job="$(sed -n '/^  trd-install-windows:/,/^  trd-live:$/p' "$wf" | sed -n '1,/Download the installer/p')"
+if contains "$windows_job" "needs.trd-packages.result == 'success'" \
+   && contains "$windows_job" "Check that the package artifact exists" \
+   && ! contains "$windows_job" 'fromJSON('; then
+  pass "the Windows install job requires built packages and names a missing artifact"
+else
+  fail "the Windows install job requires built packages and names a missing artifact"
+fi
+
 # A failed build job also leaves its dependants "skipped"; only build=false may skip the tests.
 if ! grep -qF '"success","skipped"' "$wf"; then
   pass "no v3-system-tests.yml job accepts a skipped package job as success"
@@ -741,6 +750,14 @@ cache_case 'run_step other stub_recipe k1' >/dev/null
 expect "a step not in CACHE_STEPS is not cached" \
   "$([ ! -e "$cw/cache" ] && echo 0 || echo 1)"
 unset TRD_FFMPEG_CACHE
+
+# ---------------------------------------------------------------- ffmpeg_prepare_build_dirs
+pd="$work/prepdirs"
+mkdir -p "$pd/src/libswscale/x86" "$pd/src/libavcodec/x86" "$pd/src/fftools"
+out="$( set -euo pipefail; . "$real_v3/ffmpeg/lib/deps.sh"
+  ffmpeg_prepare_build_dirs "$pd/src" "$pd/build"; ffmpeg_prepare_build_dirs "$pd/src" "$pd/build"; echo ok 2>&1 )"; rc=$?
+expect "ffmpeg_prepare_build_dirs mirrors lib* source directories and is idempotent" \
+  "$([ "$rc" -eq 0 ] && [ -d "$pd/build/libswscale/x86" ] && [ -d "$pd/build/libavcodec/x86" ] && [ ! -e "$pd/build/fftools" ] && echo 0 || echo 1)" "rc=$rc $out"
 
 echo "# $passes passed, $failures failed" >&2
 [ "$failures" -eq 0 ]

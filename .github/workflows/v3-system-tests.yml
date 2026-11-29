@@ -328,8 +328,13 @@ jobs:
   trd-install-windows:
     name: Windows install (windows-2022)
     needs: [version, trd-packages]
+    # When this run builds the packages (build is 'true') they must have built: a skipped or failed
+    # trd-packages must not let the job start and fail later on a missing artifact.
     if: ${{ !cancelled() && needs.version.result == 'success' && (needs.version.outputs.build == 'false' || needs.trd-packages.result == 'success') }}
     runs-on: windows-2022
+    permissions:
+      contents: read
+      actions: read
     env:
       VERSION: ${{ needs.version.outputs.version }}
     defaults:
@@ -337,6 +342,19 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v5
+
+      - name: Check that the package artifact exists
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          names="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts" --jq '.artifacts[].name')"
+          echo "artifacts of this run:"
+          printf '%s\n' "$names"
+          if ! printf '%s\n' "$names" | grep -qxF release-asset-trd-windows-x64; then
+            echo "::error::the artifact release-asset-trd-windows-x64 is missing from this run; look at the 'trd packages / Windows windows-x64' build job"
+            exit 1
+          fi
 
       - name: Download the installer
         uses: actions/download-artifact@v7

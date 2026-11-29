@@ -132,3 +132,5 @@ failure.
 * **A new codec**: add the dependency recipe in `lib/deps.sh`, enable it in `ffmpeg_common_args` in
   `lib/targets.sh`, and add it to the checks in `smoke_test.sh`.
 * **A GPU API**: `lib/targets.sh` (flags) and `versions.env` (headers).
+
+Note: `build_ffmpeg` pre-creates the build tree's `lib*/` subdirectories before `make`, because FFmpeg 9's generated `libswscale/x86/uops_macros.gen.asm` rule does not create its output directory.
