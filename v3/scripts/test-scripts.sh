@@ -731,5 +731,13 @@ expect "a step not in CACHE_STEPS is not cached" \
   "$([ ! -e "$cw/cache" ] && echo 0 || echo 1)"
 unset TRD_FFMPEG_CACHE
 
+# ---------------------------------------------------------------- ffmpeg_prepare_build_dirs
+pd="$work/prepdirs"
+mkdir -p "$pd/src/libswscale/x86" "$pd/src/libavcodec/x86" "$pd/src/fftools"
+out="$( set -euo pipefail; . "$real_v3/ffmpeg/lib/deps.sh"
+  ffmpeg_prepare_build_dirs "$pd/src" "$pd/build"; ffmpeg_prepare_build_dirs "$pd/src" "$pd/build"; echo ok 2>&1 )"; rc=$?
+expect "ffmpeg_prepare_build_dirs mirrors lib* source directories and is idempotent" \
+  "$([ "$rc" -eq 0 ] && [ -d "$pd/build/libswscale/x86" ] && [ -d "$pd/build/libavcodec/x86" ] && [ ! -e "$pd/build/fftools" ] && echo 0 || echo 1)" "rc=$rc $out"
+
 echo "# $passes passed, $failures failed" >&2
 [ "$failures" -eq 0 ]

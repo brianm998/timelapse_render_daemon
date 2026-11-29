@@ -157,6 +157,17 @@ build_vulkan_headers() {
     cp -R "$SRC_DIR/vulkan-headers/include/vulkan" "$SRC_DIR/vulkan-headers/include/vk_video" "$PREFIX/include/"
 }
 
+# ffmpeg_prepare_build_dirs <source-dir> <build-dir>
+# Mirrors every lib*/ directory of the FFmpeg source into the out-of-tree build directory.
+# FFmpeg 9's generated-asm rule (HOSTCC ... libswscale/x86/uops_macros.gen.asm) does not create
+# its output directory, so under make -jN (MSYS2) it fails with "No such file or directory".
+ffmpeg_prepare_build_dirs() {
+    local src=$1 build=$2 d
+    ( cd "$src" && find . -type d -name 'lib*' -o -type d -path './lib*/*' ) | while IFS= read -r d; do
+        mkdir -p "$build/$d"
+    done
+}
+
 # ── FFmpeg itself ────────────────────────────────────────────────────────────
 # Variables, with the defaults the shipping build uses:
 #   FFMPEG_PREFIX  where it installs (the dependency prefix)
@@ -183,6 +194,7 @@ build_ffmpeg() {
         sed -n "${last:-1},\$p" ffbuild/config.log | grep -v "undefined reference\|in function" | cut -c1-1200 | head -n 28 || true
         return 1
     fi
+    ffmpeg_prepare_build_dirs "$SRC_DIR/ffmpeg" "$build"
     make -j"$JOBS"
     make install
 }
