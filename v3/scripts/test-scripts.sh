@@ -556,6 +556,17 @@ else
   fail "the Linux install job requires built packages and names a missing artifact"
 fi
 
+# The macOS install job gets the same guard.
+macos_job="$(sed -n '/^  trd-install-macos:/,/^  trd-install-[a-z]*:$/p' "$wf" | sed -n '1,/Download the installer/p')"
+if contains "$macos_job" "needs.trd-packages.result == 'success'" \
+   && contains "$macos_job" "Check that the package artifact exists" \
+   && contains "$macos_job" "actions: read" \
+   && ! contains "$macos_job" 'fromJSON('; then
+  pass "the macOS install job requires built packages and names a missing artifact"
+else
+  fail "the macOS install job requires built packages and names a missing artifact"
+fi
+
 # A failed build job also leaves its dependants "skipped"; only build=false may skip the tests.
 if ! grep -qF '"success","skipped"' "$wf"; then
   pass "no v3-system-tests.yml job accepts a skipped package job as success"
