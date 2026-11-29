@@ -117,6 +117,9 @@ jobs:
     needs: [version, trd-packages]
     if: ${{ !cancelled() && needs.version.result == 'success' && (needs.version.outputs.build == 'false' || needs.trd-packages.result == 'success') }}
     runs-on: macos-15
+    permissions:
+      contents: read
+      actions: read
     env:
       VERSION: ${{ needs.version.outputs.version }}
     defaults:
@@ -124,6 +127,20 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v5
+
+      - name: Check that the package artifact exists
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT: release-asset-trd-macos-universal
+        run: |
+          set -euo pipefail
+          names="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts" --jq '.artifacts[].name')"
+          echo "artifacts of this run:"
+          printf '%s\n' "$names"
+          if ! printf '%s\n' "$names" | grep -qxF "$ARTIFACT"; then
+            echo "::error::the artifact $ARTIFACT is missing from this run; look at the 'trd packages / macOS universal' build job"
+            exit 1
+          fi
 
       - name: Download the installer
         uses: actions/download-artifact@v7
