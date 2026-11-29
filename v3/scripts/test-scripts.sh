@@ -546,6 +546,29 @@ else
   fail "the desktop self-test creates the system menu directory before installing the .deb" "mkdir line=${mkdir_line:-none} install line=${deb_line:-none}"
 fi
 
+# A failed build job also leaves its dependants "skipped"; only build=false may skip the tests.
+if ! grep -qF '"success","skipped"' "$wf"; then
+  pass "no v3-system-tests.yml job accepts a skipped package job as success"
+else
+  fail "no v3-system-tests.yml job accepts a skipped package job as success" "found \"success\",\"skipped\""
+fi
+bad=0
+for pkg in trd-packages desktop-packages; do
+  while IFS= read -r l; do
+    case "$l" in
+      *"outputs.build == 'false'"*"needs.$pkg.result == 'success'"*) ;;
+      *) bad=1 ;;
+    esac
+  done <<EOT
+$(grep -F "needs.$pkg.result" "$wf" | grep -F 'if:')
+EOT
+done
+if [ "$bad" -eq 0 ] && grep -qF "needs.trd-packages.result == 'success'" "$wf" && grep -qF "needs.desktop-packages.result == 'success'" "$wf"; then
+  pass "each job needing a package job tests build == 'false' or result == 'success'"
+else
+  fail "each job needing a package job tests build == 'false' or result == 'success'" "bad=$bad"
+fi
+
 # ---------------------------------------------------------------- check-test-names.py
 
 names="python3 -I $here/check-test-names.py"
