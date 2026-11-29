@@ -110,10 +110,12 @@ jobs:
     secrets: inherit
 
   # ─── Test jobs: they run when the packages were built or the caller uploaded them ───
+  # `skipped` is also what a failed upstream job (ffmpeg, exiftool) produces, so the test jobs
+  # run on a skipped package job only when build is 'false'.
   trd-install-macos:
     name: macOS install (macos-15)
     needs: [version, trd-packages]
-    if: ${{ !cancelled() && needs.version.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.trd-packages.result) }}
+    if: ${{ !cancelled() && needs.version.result == 'success' && (needs.version.outputs.build == 'false' || needs.trd-packages.result == 'success') }}
     runs-on: macos-15
     env:
       VERSION: ${{ needs.version.outputs.version }}
@@ -206,7 +208,7 @@ jobs:
     needs: [version, trd-packages]
     # When this run builds the packages (build is 'true') they must have built: a skipped or failed
     # trd-packages must not let the job start and fail later on a missing artifact.
-    if: ${{ !cancelled() && needs.version.result == 'success' && (needs.trd-packages.result == 'success' || (needs.version.outputs.build == 'false' && needs.trd-packages.result == 'skipped')) }}
+    if: ${{ !cancelled() && needs.version.result == 'success' && (needs.version.outputs.build == 'false' || needs.trd-packages.result == 'success') }}
     runs-on: ${{ matrix.runner }}
     permissions:
       contents: read
@@ -309,7 +311,7 @@ jobs:
   trd-install-windows:
     name: Windows install (windows-2022)
     needs: [version, trd-packages]
-    if: ${{ !cancelled() && needs.version.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.trd-packages.result) }}
+    if: ${{ !cancelled() && needs.version.result == 'success' && (needs.version.outputs.build == 'false' || needs.trd-packages.result == 'success') }}
     runs-on: windows-2022
     env:
       VERSION: ${{ needs.version.outputs.version }}
@@ -378,7 +380,7 @@ jobs:
   trd-live:
     name: Live tests (${{ matrix.runner }})
     needs: [version, trd-packages]
-    if: ${{ !cancelled() && needs.version.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.trd-packages.result) }}
+    if: ${{ !cancelled() && needs.version.result == 'success' && (needs.version.outputs.build == 'false' || needs.trd-packages.result == 'success') }}
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
@@ -441,7 +443,7 @@ jobs:
   desktop-selftest:
     name: Desktop self-test (${{ matrix.target }})
     needs: [version, desktop-packages]
-    if: ${{ !cancelled() && needs.version.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.desktop-packages.result) }}
+    if: ${{ !cancelled() && needs.version.result == 'success' && (needs.version.outputs.build == 'false' || needs.desktop-packages.result == 'success') }}
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false

@@ -548,12 +548,35 @@ fi
 
 # The Linux install job must not start when the packages were to be built and were not.
 linux_job="$(sed -n '/^  trd-install-linux:/,/^  trd-install-[a-z]*:$/p' "$wf" | sed -n '1,/Download the package/p')"
-if contains "$linux_job" "needs.trd-packages.result == 'success' ||" \
+if contains "$linux_job" "needs.trd-packages.result == 'success'" \
    && contains "$linux_job" "Check that the package artifact exists" \
    && ! contains "$linux_job" 'fromJSON('; then
   pass "the Linux install job requires built packages and names a missing artifact"
 else
   fail "the Linux install job requires built packages and names a missing artifact"
+fi
+
+# A failed build job also leaves its dependants "skipped"; only build=false may skip the tests.
+if ! grep -qF '"success","skipped"' "$wf"; then
+  pass "no v3-system-tests.yml job accepts a skipped package job as success"
+else
+  fail "no v3-system-tests.yml job accepts a skipped package job as success" "found \"success\",\"skipped\""
+fi
+bad=0
+for pkg in trd-packages desktop-packages; do
+  while IFS= read -r l; do
+    case "$l" in
+      *"outputs.build == 'false'"*"needs.$pkg.result == 'success'"*) ;;
+      *) bad=1 ;;
+    esac
+  done <<EOT
+$(grep -F "needs.$pkg.result" "$wf" | grep -F 'if:')
+EOT
+done
+if [ "$bad" -eq 0 ] && grep -qF "needs.trd-packages.result == 'success'" "$wf" && grep -qF "needs.desktop-packages.result == 'success'" "$wf"; then
+  pass "each job needing a package job tests build == 'false' or result == 'success'"
+else
+  fail "each job needing a package job tests build == 'false' or result == 'success'" "bad=$bad"
 fi
 
 # ---------------------------------------------------------------- check-test-names.py
