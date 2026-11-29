@@ -546,6 +546,16 @@ else
   fail "the desktop self-test creates the system menu directory before installing the .deb" "mkdir line=${mkdir_line:-none} install line=${deb_line:-none}"
 fi
 
+# The Linux install job must not start when the packages were to be built and were not.
+linux_job="$(sed -n '/^  trd-install-linux:/,/^  trd-install-[a-z]*:$/p' "$wf" | sed -n '1,/Download the package/p')"
+if contains "$linux_job" "needs.trd-packages.result == 'success'" \
+   && contains "$linux_job" "Check that the package artifact exists" \
+   && ! contains "$linux_job" 'fromJSON('; then
+  pass "the Linux install job requires built packages and names a missing artifact"
+else
+  fail "the Linux install job requires built packages and names a missing artifact"
+fi
+
 # A failed build job also leaves its dependants "skipped"; only build=false may skip the tests.
 if ! grep -qF '"success","skipped"' "$wf"; then
   pass "no v3-system-tests.yml job accepts a skipped package job as success"
