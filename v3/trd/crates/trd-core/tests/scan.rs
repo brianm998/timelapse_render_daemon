@@ -2,12 +2,15 @@
 // Copyright (C) 2026 Timelapse Render Daemon contributors
 
 //! Sequence scanner tests (§6.3) over a fake filesystem with an injected clock. No test sleeps.
-//! Real time comes from two places. The scanner's own path and size timeouts are real time: 10 s
-//! and 60 s by default, or the 30 s and 120 s the slow-path tests set with `with_path_timeout` and
-//! `with_size_timeout`; the slow-path tests wait for those timeouts to fire. `HANG_GUARD` bounds
-//! only the polling loops that wait for a blocked call to start or return. A blocked listing or
-//! size measurement has no timer of its own: its `GateHandle` releases it when the test ends, pass
-//! or fail, so a failing test ends instead of hanging the binary.
+//! The scanner's own path and size timeouts are tokio timers: 10 s and 60 s by default, or the 30 s
+//! and 120 s the slow-path tests set with `with_path_timeout` and `with_size_timeout`. The tests
+//! that hang a call on purpose run on a paused tokio clock and advance it by hand, once every call
+//! that is not blocked has finished, so they do not wait for those timeouts in real time. While a
+//! scan runs they poll with `yield_now`, so the runtime is never idle and the paused clock never
+//! advances by itself while a fast listing is still running on its blocking thread. `HANG_GUARD`
+//! bounds only the polling loops that wait for a blocked call to start or return. A blocked
+//! listing or size measurement has no timer of its own: its `GateHandle` releases it when the
+//! test ends, pass or fail, so a failing test ends instead of hanging the binary.
 
 use std::collections::{BTreeMap, HashMap};
 use std::io;
@@ -15,6 +18,8 @@ use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use tokio::task::JoinHandle;
 
 use trd_core::config::Config;
 use trd_core::paths::ManualClock;
@@ -270,6 +275,35 @@ fn scanner(fake: &Arc<Fake>, clock: &Arc<ManualClock>) -> Scanner {
     Scanner::new(fake.clone(), clock.clone())
 }
 
+/// Runs a scan as a task, so the test body can keep polling while it runs.
+fn spawn_scan(scanner: &Scanner, cfg: &Config) -> JoinHandle<ScanResult> {
+    let running = scanner.clone();
+    let cfg = cfg.clone();
+    tokio::spawn(async move { running.scan(&cfg).await })
+}
+
+/// Runs `measure_sizes` as a task.
+fn spawn_sizes(scanner: &Scanner) -> JoinHandle<()> {
+    let running = scanner.clone();
+    tokio::spawn(async move { running.measure_sizes().await })
+}
+
+/// Polls with `yield_now` until `done` holds, so the runtime is never idle and a paused clock does
+/// not advance on its own. Fails after `HANG_GUARD` instead of hanging.
+async fn wait_until(what: &str, done: impl Fn() -> bool) {
+    let waited = Instant::now();
+    while !done() {
+        assert!(waited.elapsed() < HANG_GUARD, "{what}");
+        tokio::task::yield_now().await;
+    }
+}
+
+/// Waits for a spawned task without ever leaving the runtime idle (see `wait_until`).
+async fn finish<T>(task: JoinHandle<T>) -> T {
+    wait_until("the scanner task never finished", || task.is_finished()).await;
+    task.await.expect("scanner task finished")
+}
+
 #[tokio::test]
 async fn longest_match_wins() {
     let (fake, clock) = setup();
@@ -304,7 +338,7 @@ async fn longest_match_wins() {
     assert!(result.unreachable.is_empty());
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn slow_path_does_not_block() {
     let (fake, clock) = setup();
     fake.dir("/fake/slow");
@@ -317,12 +351,22 @@ async fn slow_path_does_not_block() {
     fake.file("/fake/exp/R1_x", "x.tif");
 
     let scanner = scanner(&fake, &clock).with_path_timeout(Duration::from_secs(30));
-    let result = scanner
-        .scan(&config(
-            &strings(&["/fake/src", "/fake/slow"]),
-            &strings(&["/fake/exp"]),
-        ))
-        .await;
+    let cfg = config(
+        &strings(&["/fake/src", "/fake/slow"]),
+        &strings(&["/fake/exp"]),
+    );
+    let task = spawn_scan(&scanner, &cfg);
+    // Every other listing has finished once only the blocked one is in flight.
+    wait_until("the blocked listing never started", || {
+        fake.lists_of("/fake/slow") == 1
+    })
+    .await;
+    wait_until("the other listings never finished", || {
+        scanner.in_flight_count() == 1
+    })
+    .await;
+    tokio::time::advance(Duration::from_secs(30)).await;
+    let result = finish(task).await;
 
     assert_eq!(result.unreachable.len(), 1);
     assert_eq!(result.unreachable[0].path, "/fake/slow");
@@ -371,7 +415,7 @@ async fn slow_source_does_not_delay_export_listing() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn in_flight_path_not_relisted() {
     let (fake, clock) = setup();
     fake.dir("/fake/slow");
@@ -382,11 +426,17 @@ async fn in_flight_path_not_relisted() {
     let scanner = scanner(&fake, &clock).with_path_timeout(Duration::from_secs(30));
     let cfg = config(&strings(&["/fake/slow"]), &[]);
 
-    let first = scanner.scan(&cfg).await;
+    let task = spawn_scan(&scanner, &cfg);
+    wait_until("the blocked listing never started", || {
+        fake.lists_of("/fake/slow") == 1
+    })
+    .await;
+    tokio::time::advance(Duration::from_secs(30)).await;
+    let first = finish(task).await;
     assert_eq!(first.unreachable.len(), 1);
     assert_eq!(fake.lists_of("/fake/slow"), 1);
 
-    let second = scanner.scan(&cfg).await;
+    let second = finish(spawn_scan(&scanner, &cfg)).await;
     assert_eq!(second.unreachable.len(), 1);
     assert!(second.unreachable[0].reason.contains("previous listing"));
     assert_eq!(
@@ -405,7 +455,7 @@ async fn in_flight_path_not_relisted() {
         tokio::task::yield_now().await;
     }
 
-    let third = scanner.scan(&cfg).await;
+    let third = finish(spawn_scan(&scanner, &cfg)).await;
     assert!(third.unreachable.is_empty());
     assert!(third.raw.iter().any(|r| r.name == "R"));
     assert_eq!(fake.lists_of("/fake/slow"), 2);
@@ -747,7 +797,7 @@ async fn export_size_measurement() {
     assert!(fake.peak.load(Ordering::SeqCst) <= 2);
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn size_hang_does_not_stall() {
     let (fake, clock) = setup();
     fake.dir("/fake/src");
@@ -768,10 +818,17 @@ async fn size_hang_does_not_stall() {
     let hung_2 = fake.block_size("/fake/exp/S2_x");
     let scanner = scanner(&fake, &clock).with_size_timeout(Duration::from_secs(30));
     let cfg = config(&strings(&["/fake/src"]), &strings(&["/fake/exp"]));
-    scanner.scan(&cfg).await;
+    finish(spawn_scan(&scanner, &cfg)).await;
 
-    // The third sequence never gets a slot while the two hung measurements hold theirs.
-    scanner.measure_sizes().await;
+    // The third sequence never gets a slot while the two hung measurements hold theirs. Both hung
+    // measurements have started once two calls were made; the third waits for a slot.
+    let task = spawn_sizes(&scanner);
+    wait_until("the hung measurements never started", || {
+        fake.size_calls.load(Ordering::SeqCst) == 2
+    })
+    .await;
+    tokio::time::advance(Duration::from_secs(30)).await;
+    finish(task).await;
     assert_eq!(
         fake.size_calls.load(Ordering::SeqCst),
         2,
@@ -779,7 +836,7 @@ async fn size_hang_does_not_stall() {
     );
     assert!(fake.peak.load(Ordering::SeqCst) <= 2);
 
-    let still_hung = scanner.scan(&cfg).await;
+    let still_hung = finish(spawn_scan(&scanner, &cfg)).await;
     let size_of = |result: &ScanResult, name: &str| {
         result
             .exports
@@ -817,11 +874,11 @@ async fn size_hang_does_not_stall() {
         );
         tokio::task::yield_now().await;
     }
-    scanner.measure_sizes().await;
+    finish(spawn_sizes(&scanner)).await;
     assert_eq!(fake.size_calls.load(Ordering::SeqCst), 3);
     assert!(fake.peak.load(Ordering::SeqCst) <= 2);
 
-    let measured = scanner.scan(&cfg).await;
+    let measured = finish(spawn_scan(&scanner, &cfg)).await;
     assert_eq!(size_of(&measured, "S3_x"), 4096);
     assert_eq!(
         size_of(&measured, "S1_x"),
