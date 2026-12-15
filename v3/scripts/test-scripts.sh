@@ -366,7 +366,7 @@ stub_script ffmpeg/smoke_test.sh 'echo "PASS stub_smoke"'
 # Stub build tools, so the case does not depend on the node's toolchain (suite.sh fails without it).
 toolstubs="$work/tool-stub-bin"
 mkdir -p "$toolstubs"
-for tool in git curl make cmake meson ninja; do
+for tool in git curl make cmake meson ninja pkg-config nasm; do
   printf '#!/usr/bin/env bash\nexit 0\n' > "$toolstubs/$tool"
   chmod +x "$toolstubs/$tool"
 done
