@@ -102,7 +102,7 @@ new_tree; tree="$T"
 mkdir -p "$tree/ffmpeg" "$tree/emptybin"
 : > "$tree/ffmpeg/build.sh"
 for tool in uname dirname; do ln -s "$(command -v "$tool")" "$tree/emptybin/$tool"; done
-out="$(V3_ROOT="$tree" PATH="$tree/emptybin" "$BASH" "$here/suite.sh" ffmpeg-smoke 2>&1)"; rc=$?
+out="$(V3_ROOT="$tree" PATH="$tree/emptybin" TRD_FFMPEG_TOOL_PATH="" "$BASH" "$here/suite.sh" ffmpeg-smoke 2>&1)"; rc=$?
 allmiss=1
 for tool in git curl make cmake meson ninja pkg-config; do
   contains "$out" "FAIL ffmpeg-smoke_toolchain_missing_$tool" || allmiss=0
@@ -116,12 +116,21 @@ fi
 mkdir -p "$tree/onebin"
 for tool in uname dirname; do ln -s "$(command -v "$tool")" "$tree/onebin/$tool"; done
 for tool in git curl make cmake ninja pkg-config nasm; do printf '#!/bin/sh\n' > "$tree/onebin/$tool"; chmod +x "$tree/onebin/$tool"; done
-out="$(V3_ROOT="$tree" PATH="$tree/onebin" "$BASH" "$here/suite.sh" ffmpeg-smoke 2>&1)"; rc=$?
+out="$(V3_ROOT="$tree" PATH="$tree/onebin" TRD_FFMPEG_TOOL_PATH="" "$BASH" "$here/suite.sh" ffmpeg-smoke 2>&1)"; rc=$?
 if [ "$rc" -ne 0 ] && contains "$out" "FAIL ffmpeg-smoke_toolchain_missing_meson" \
    && [ "$(printf '%s\n' "$out" | grep -c '^FAIL ')" = 1 ] && ! contains "$out" "PASS"; then
   pass "suite.sh ffmpeg-smoke fails naming the one missing tool"
 else
   fail "suite.sh ffmpeg-smoke fails naming the one missing tool" "rc=$rc $out"
+fi
+# tools installed outside the inherited PATH (Homebrew's bin on a node) are found
+mkdir -p "$tree/brewbin"
+for tool in git curl make cmake meson ninja pkg-config nasm; do printf '#!/bin/sh\n' > "$tree/brewbin/$tool"; chmod +x "$tree/brewbin/$tool"; done
+out="$(V3_ROOT="$tree" PATH="$tree/emptybin" TRD_FFMPEG_TOOL_PATH="$tree/nonexistent:$tree/brewbin" "$BASH" "$here/suite.sh" ffmpeg-smoke 2>&1)"; rc=$?
+if ! contains "$out" "toolchain_missing" && ! contains "$out" "PASS"; then
+  pass "suite.sh ffmpeg-smoke finds build tools in the Homebrew bin directories"
+else
+  fail "suite.sh ffmpeg-smoke finds build tools in the Homebrew bin directories" "rc=$rc $out"
 fi
 
 placeholder_case ios-kit-test "Test Case '-[Placeholder.Placeholder testNotCreatedYet]' passed (0.001 seconds)."
@@ -354,7 +363,7 @@ case "$(uname -s):$(uname -m)" in
 esac
 stub_script ffmpeg/build.sh 'echo "PASS stub_build"'
 stub_script ffmpeg/smoke_test.sh 'echo "PASS stub_smoke"'
-# Stub build tools, so the case does not depend on the node's toolchain (suite.sh skips without it).
+# Stub build tools, so the case does not depend on the node's toolchain (suite.sh fails without it).
 toolstubs="$work/tool-stub-bin"
 mkdir -p "$toolstubs"
 for tool in git curl make cmake meson ninja; do

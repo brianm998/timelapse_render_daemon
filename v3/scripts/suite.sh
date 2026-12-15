@@ -129,6 +129,16 @@ case "$suite" in
     target="$(native_ffmpeg_target)"
     # A node without the build toolchain cannot build FFmpeg: that is a failure, never a pass
     # (the same tools as build.sh's preflight; nasm only for x64 and universal targets).
+    # A node's non-login shell often lacks Homebrew's bin directories, where meson, ninja, nasm
+    # and pkg-config are installed: append the ones that exist (TRD_FFMPEG_TOOL_PATH overrides
+    # the list; empty adds none). build.sh inherits this PATH.
+    tool_path="${TRD_FFMPEG_TOOL_PATH-/opt/homebrew/bin:/usr/local/bin}"
+    old_ifs="$IFS"; IFS=:
+    for dir in $tool_path; do
+      [ -n "$dir" ] && [ -d "$dir" ] || continue
+      case ":$PATH:" in *":$dir:"*) ;; *) PATH="$PATH:$dir" ;; esac
+    done
+    IFS="$old_ifs"; export PATH
     missing=""
     tools="git curl make cmake meson ninja pkg-config"
     case "$target" in *x64|macos-universal) tools="$tools nasm" ;; esac
@@ -136,6 +146,7 @@ case "$suite" in
       command -v "$tool" >/dev/null 2>&1 || missing="$missing $tool"
     done
     if [ -n "$missing" ]; then
+      echo "ffmpeg-smoke: build toolchain missing on this node; searched PATH=$PATH" >&2
       for tool in $missing; do echo "FAIL ${suite}_toolchain_missing_$tool"; done
       exit 1
     fi
