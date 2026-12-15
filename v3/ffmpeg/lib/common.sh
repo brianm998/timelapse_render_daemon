@@ -124,7 +124,7 @@ fetch_git_sparse() {
 # the worktree, keyed by the step's run_step key, so a fresh worktree restores it instead of
 # rebuilding (x265's NASM objects alone take minutes each).  TRD_FFMPEG_CACHE=off disables it.
 # A cache problem is only ever a warning: the step then builds normally.
-CACHE_STEPS=" x264 x265 dav1d svtav1 libvpx "
+CACHE_STEPS=" x264 x265 dav1d svtav1 libvpx ffmpeg "
 
 # cache_dir: prints <cache root>/<target>, or nothing when the cache is off.
 cache_dir() {
@@ -147,21 +147,28 @@ cache_rewrite() {
     local dir=$1 from to f
     from=$(printf '%s' "$2" | sed 's/[][\\.*^$|]/\\&/g')
     to=$(sed_escape "$3")
-    find "$dir" -type f \( -name '*.pc' -o -name '*.cmake' -o -name '*.la' -o -name '*.h' \) | while IFS= read -r f; do
+    find "$dir" -type f \( -name '*.pc' -o -name '*.cmake' -o -name '*.la' -o -name '*.h' -o -path '*/.trd-extra/*' \) | while IFS= read -r f; do
         if grep -q -F -- "$2" "$f" 2>/dev/null; then
             sed -i.trdbak "s|$from|$to|g" "$f" && rm -f "$f.trdbak"
         fi
     done
 }
 
-# cache_snapshot <file>: lists the files and links in $PREFIX (not .stamps), sorted.
+# cache_snapshot <file>: lists the files and links in the cached prefix (not .stamps), sorted.
+# The cached prefix is $CACHE_PREFIX, default $PREFIX (the ffmpeg step installs into its own).
 cache_snapshot() {
-    ( cd "$PREFIX" && find . -path ./.stamps -prune -o \( -type f -o -type l \) -print | LC_ALL=C sort ) > "$1"
+    local root="${CACHE_PREFIX:-$PREFIX}"
+    if [ ! -d "$root" ]; then : > "$1"; return 0; fi
+    ( cd "$root" && find . -path ./.stamps -prune -o \( -type f -o -type l \) -print | LC_ALL=C sort ) > "$1"
 }
+
+# CACHE_EXTRA: absolute paths of files outside the prefix that a step also saves and restores to
+# the same place (the ffmpeg step's config.h and COPYING, which package_target reads).
+# They are kept in the entry under .trd-extra/<position in the list>, so the build directory may differ.
 
 # cache_save <name> <key> <before-snapshot>
 cache_save() {
-    local name=$1 key=$2 before=$3 dir stage list tmp
+    local name=$1 key=$2 before=$3 dir stage list tmp root="${CACHE_PREFIX:-$PREFIX}" f n
     dir=$(cache_dir)
     [ -n "$dir" ] || return 0
     stage=$(mktemp -d "${TMPDIR:-/tmp}/trd-cache-stage.XXXXXX") || return 1
@@ -170,8 +177,18 @@ cache_save() {
     if [ ! -s "$list" ]; then rm -rf "$stage" "$stage.after" "$list"; return 0; fi
     mkdir -p "$dir" || { rm -rf "$stage" "$stage.after" "$list"; return 1; }
     tmp="$dir/.$name-$key.$$.tmp"
-    if tar -C "$PREFIX" -cf - -T "$list" | tar -C "$stage" -xf - \
-       && cache_rewrite "$stage" "$PREFIX" @TRD_PREFIX@ \
+    if ! tar -C "$root" -cf - -T "$list" | tar -C "$stage" -xf -; then
+        rm -rf "$stage" "$stage.after" "$list" "$tmp"
+        return 1
+    fi
+    n=0
+    for f in ${CACHE_EXTRA:-}; do
+        n=$((n + 1))
+        [ -f "$f" ] || continue
+        mkdir -p "$stage/.trd-extra" && cp "$f" "$stage/.trd-extra/$n" \
+            || { rm -rf "$stage" "$stage.after" "$list" "$tmp"; return 1; }
+    done
+    if cache_rewrite "$stage" "$root" @TRD_PREFIX@ \
        && tar -C "$stage" -cf "$tmp" . \
        && mv -f "$tmp" "$dir/$name-$key.tar"; then
         rm -rf "$stage" "$stage.after" "$list"
@@ -181,24 +198,37 @@ cache_save() {
     return 1
 }
 
-# cache_restore <name> <key>: 0 when the step's files were restored into $PREFIX.
+# cache_restore <name> <key>: 0 when the step's files were restored into the cached prefix.
 cache_restore() {
-    local name=$1 key=$2 dir file stage
+    local name=$1 key=$2 dir file stage root="${CACHE_PREFIX:-$PREFIX}" f
     dir=$(cache_dir)
     [ -n "$dir" ] || return 1
     file="$dir/$name-$key.tar"
     [ -f "$file" ] || return 1
     stage=$(mktemp -d "${TMPDIR:-/tmp}/trd-cache-stage.XXXXXX") || return 1
     if tar -C "$stage" -xf "$file" 2>/dev/null \
-       && cache_rewrite "$stage" @TRD_PREFIX@ "$PREFIX" \
-       && mkdir -p "$PREFIX" \
-       && tar -C "$stage" -cf - . | tar -C "$PREFIX" -xf -; then
+       && cache_rewrite "$stage" @TRD_PREFIX@ "$root" \
+       && mkdir -p "$root" \
+       && cache_restore_extra "$stage" \
+       && tar -C "$stage" -cf - . | tar -C "$root" -xf -; then
         rm -rf "$stage"
         return 0
     fi
     rm -rf "$stage"
     warn "$name: cache entry $file is unusable; building"
     return 1
+}
+
+# cache_restore_extra <stage>: moves the saved extra files to their places, out of the stage.
+cache_restore_extra() {
+    local stage=$1 f n=0
+    [ -d "$stage/.trd-extra" ] || return 0
+    for f in ${CACHE_EXTRA:-}; do
+        n=$((n + 1))
+        [ -f "$stage/.trd-extra/$n" ] || continue
+        mkdir -p "$(dirname "$f")" && cp "$stage/.trd-extra/$n" "$f" || return 1
+    done
+    rm -rf "$stage/.trd-extra"
 }
 
 # run_step <name> <function> [extra stamp input...]

@@ -97,16 +97,31 @@ done
 for s in ffmpeg-smoke exiftool-smoke; do
   placeholder_case "$s" "PASS ${s}_not_created_yet"
 done
-# ffmpeg-smoke on a node without the build toolchain is a passing skip, not a red suite.
+# ffmpeg-smoke on a node without the build toolchain fails, one FAIL line per missing tool, no PASS.
 new_tree; tree="$T"
 mkdir -p "$tree/ffmpeg" "$tree/emptybin"
 : > "$tree/ffmpeg/build.sh"
 for tool in uname dirname; do ln -s "$(command -v "$tool")" "$tree/emptybin/$tool"; done
 out="$(V3_ROOT="$tree" PATH="$tree/emptybin" "$BASH" "$here/suite.sh" ffmpeg-smoke 2>&1)"; rc=$?
-if [ "$rc" -eq 0 ] && contains "$out" "PASS ffmpeg-smoke_skipped_toolchain_missing"; then
-  pass "suite.sh ffmpeg-smoke skips with a pass when the build toolchain is missing"
+allmiss=1
+for tool in git curl make cmake meson ninja pkg-config; do
+  contains "$out" "FAIL ffmpeg-smoke_toolchain_missing_$tool" || allmiss=0
+done
+if [ "$rc" -ne 0 ] && [ "$allmiss" = 1 ] && ! contains "$out" "PASS"; then
+  pass "suite.sh ffmpeg-smoke fails with one FAIL line per tool when the whole toolchain is missing"
 else
-  fail "suite.sh ffmpeg-smoke skips with a pass when the build toolchain is missing" "rc=$rc $out"
+  fail "suite.sh ffmpeg-smoke fails with one FAIL line per tool when the whole toolchain is missing" "rc=$rc $out"
+fi
+# one tool missing: every other tool is a stub on PATH
+mkdir -p "$tree/onebin"
+for tool in uname dirname; do ln -s "$(command -v "$tool")" "$tree/onebin/$tool"; done
+for tool in git curl make cmake ninja pkg-config nasm; do printf '#!/bin/sh\n' > "$tree/onebin/$tool"; chmod +x "$tree/onebin/$tool"; done
+out="$(V3_ROOT="$tree" PATH="$tree/onebin" "$BASH" "$here/suite.sh" ffmpeg-smoke 2>&1)"; rc=$?
+if [ "$rc" -ne 0 ] && contains "$out" "FAIL ffmpeg-smoke_toolchain_missing_meson" \
+   && [ "$(printf '%s\n' "$out" | grep -c '^FAIL ')" = 1 ] && ! contains "$out" "PASS"; then
+  pass "suite.sh ffmpeg-smoke fails naming the one missing tool"
+else
+  fail "suite.sh ffmpeg-smoke fails naming the one missing tool" "rc=$rc $out"
 fi
 
 placeholder_case ios-kit-test "Test Case '-[Placeholder.Placeholder testNotCreatedYet]' passed (0.001 seconds)."
@@ -749,6 +764,36 @@ cache_new
 cache_case 'run_step other stub_recipe k1' >/dev/null
 expect "a step not in CACHE_STEPS is not cached" \
   "$([ ! -e "$cw/cache" ] && echo 0 || echo 1)"
+
+# the ffmpeg step: its own prefix, plus files outside it (config.h)
+ffcase() {
+  cache_case 'FFP="$cw/ffprefix-${FFTAG:-a}"; BD="$cw/build-${FFTAG:-a}"
+    ff_recipe() {
+      echo x >> "$calls_file"
+      mkdir -p "$FFP/bin" "$BD/ffmpeg"
+      printf "bin\n" > "$FFP/bin/ffmpeg"
+      printf "#define FFMPEG_CONFIGURATION \"--prefix=%s\"\n" "$FFP" > "$BD/ffmpeg/config.h"
+    }
+    CACHE_STEPS=" ffmpeg "
+    CACHE_PREFIX="$FFP" CACHE_EXTRA="$BD/ffmpeg/config.h" run_step ffmpeg ff_recipe k1'
+}
+cache_new
+out="$(FFTAG=a ffcase)"; rc=$?
+out2="$(PREFIX_OVERRIDE="$cw/prefix-f" FFTAG=b ffcase)"; rc2=$?
+expect "the ffmpeg step is cached and restored with its prefix files and config.h" \
+  "$([ "$rc" -eq 0 ] && [ "$rc2" -eq 0 ] && [ "$(ncalls)" = 1 ] && [ -f "$cw/ffprefix-b/bin/ffmpeg" ] \
+     && [ -f "$cw/build-b/ffmpeg/config.h" ] && grep -q "prefix=$cw/ffprefix-b" "$cw/build-b/ffmpeg/config.h" \
+     && contains "$out2" "ffmpeg: restored from cache" && echo 0 || echo 1)" "rc=$rc/$rc2 calls=$(ncalls) $out $out2"
+for f in "$cw"/cache/macos-x64/ffmpeg-*.tar; do printf 'garbage' > "$f"; done
+out="$(PREFIX_OVERRIDE="$cw/prefix-g" FFTAG=c ffcase)"; rc=$?
+expect "a corrupt ffmpeg cache entry falls back to building" \
+  "$([ "$rc" -eq 0 ] && [ "$(ncalls)" = 2 ] && [ -f "$cw/build-c/ffmpeg/config.h" ] && echo 0 || echo 1)" "rc=$rc calls=$(ncalls) $out"
+cache_new
+export TRD_FFMPEG_CACHE=off
+FFTAG=a ffcase >/dev/null
+PREFIX_OVERRIDE="$cw/prefix-h" FFTAG=b ffcase >/dev/null
+expect "TRD_FFMPEG_CACHE=off turns the ffmpeg step cache off" \
+  "$([ "$(ncalls)" = 2 ] && [ ! -e "$cw/cache" ] && echo 0 || echo 1)" "calls=$(ncalls)"
 unset TRD_FFMPEG_CACHE
 
 # ---------------------------------------------------------------- ffmpeg_prepare_build_dirs
