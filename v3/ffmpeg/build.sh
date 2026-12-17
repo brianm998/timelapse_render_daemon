@@ -147,7 +147,8 @@ build_target() {
     # next FFmpeg build (an upgrade would otherwise compile against the old version's)
     FFMPEG_PREFIX="$PREFIX-ffmpeg"
     FFMPEG_BUILD=ffmpeg
-    run_step ffmpeg build_ffmpeg "$FFMPEG_SHA256" "$(stamps_digest $DEP_STEPS)" "${FFMPEG_ARGS[*]}"
+    CACHE_PREFIX="$FFMPEG_PREFIX" CACHE_EXTRA="$BUILD_DIR/$FFMPEG_BUILD/config.h $SRC_DIR/ffmpeg/COPYING.GPLv2" \
+        run_step ffmpeg build_ffmpeg "$FFMPEG_SHA256" "$(stamps_digest $DEP_STEPS)" "${FFMPEG_ARGS[*]}"
 
     package_target
 }
