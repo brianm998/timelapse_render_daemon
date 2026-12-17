@@ -133,6 +133,22 @@ else
   fail "suite.sh ffmpeg-smoke finds build tools in the Homebrew bin directories" "rc=$rc $out"
 fi
 
+# build.sh's own preflight requires perl (libvpx's configure is a perl script): with every other
+# tool present and perl absent it fails and names perl.
+mkdir -p "$tree/noperl"
+# (a fake uname says Linux, so build.sh on a Mac does not put /usr/bin, and its perl, on PATH)
+for tool in dirname mkdir cat sed tr head cut getconf sysctl nproc; do
+  p="$(command -v "$tool" 2>/dev/null || true)"; [ -n "$p" ] && ln -s "$p" "$tree/noperl/$tool"
+done
+for tool in git curl make cmake meson ninja pkg-config nasm; do printf '#!/bin/sh\n' > "$tree/noperl/$tool"; chmod +x "$tree/noperl/$tool"; done
+printf '#!/bin/sh\ncase "$1" in -m) echo x86_64 ;; *) echo Linux ;; esac\n' > "$tree/noperl/uname"; chmod +x "$tree/noperl/uname"
+out="$(PATH="$tree/noperl" "$BASH" "$here/../ffmpeg/build.sh" --work "$tree/noperl-work" --out "$tree/noperl-out" 2>&1)"; rc=$?
+if [ "$rc" -ne 0 ] && contains "$out" "'perl' not found in PATH"; then
+  pass "ffmpeg/build.sh preflight fails naming perl when perl is missing"
+else
+  fail "ffmpeg/build.sh preflight fails naming perl when perl is missing" "rc=$rc $out"
+fi
+
 placeholder_case ios-kit-test "Test Case '-[Placeholder.Placeholder testNotCreatedYet]' passed (0.001 seconds)."
 
 for pair in "kotlin-test:mason-desktop-results.xml" "android-test:mason-android-results.xml"; do
