@@ -115,7 +115,7 @@ fi
 # one tool missing: every other tool is a stub on PATH
 mkdir -p "$tree/onebin"
 for tool in uname dirname; do ln -s "$(command -v "$tool")" "$tree/onebin/$tool"; done
-for tool in git curl make cmake ninja pkg-config nasm; do printf '#!/bin/sh\n' > "$tree/onebin/$tool"; chmod +x "$tree/onebin/$tool"; done
+for tool in git curl make perl cmake ninja pkg-config nasm; do printf '#!/bin/sh\n' > "$tree/onebin/$tool"; chmod +x "$tree/onebin/$tool"; done
 out="$(V3_ROOT="$tree" PATH="$tree/onebin" TRD_FFMPEG_TOOL_PATH="" "$BASH" "$here/suite.sh" ffmpeg-smoke 2>&1)"; rc=$?
 if [ "$rc" -ne 0 ] && contains "$out" "FAIL ffmpeg-smoke_toolchain_missing_meson" \
    && [ "$(printf '%s\n' "$out" | grep -c '^FAIL ')" = 1 ] && ! contains "$out" "PASS"; then
@@ -125,12 +125,28 @@ else
 fi
 # tools installed outside the inherited PATH (Homebrew's bin on a node) are found
 mkdir -p "$tree/brewbin"
-for tool in git curl make cmake meson ninja pkg-config nasm; do printf '#!/bin/sh\n' > "$tree/brewbin/$tool"; chmod +x "$tree/brewbin/$tool"; done
+for tool in git curl make perl cmake meson ninja pkg-config nasm; do printf '#!/bin/sh\n' > "$tree/brewbin/$tool"; chmod +x "$tree/brewbin/$tool"; done
 out="$(V3_ROOT="$tree" PATH="$tree/emptybin" TRD_FFMPEG_TOOL_PATH="$tree/nonexistent:$tree/brewbin" "$BASH" "$here/suite.sh" ffmpeg-smoke 2>&1)"; rc=$?
 if ! contains "$out" "toolchain_missing" && ! contains "$out" "PASS"; then
   pass "suite.sh ffmpeg-smoke finds build tools in the Homebrew bin directories"
 else
   fail "suite.sh ffmpeg-smoke finds build tools in the Homebrew bin directories" "rc=$rc $out"
+fi
+
+# build.sh's own preflight requires perl (libvpx's configure is a perl script): with every other
+# tool present and perl absent it fails and names perl.
+mkdir -p "$tree/noperl"
+# (a fake uname says Linux, so build.sh on a Mac does not put /usr/bin, and its perl, on PATH)
+for tool in dirname mkdir cat sed tr head cut getconf sysctl nproc; do
+  p="$(command -v "$tool" 2>/dev/null || true)"; [ -n "$p" ] && ln -s "$p" "$tree/noperl/$tool"
+done
+for tool in git curl make cmake meson ninja pkg-config nasm; do printf '#!/bin/sh\n' > "$tree/noperl/$tool"; chmod +x "$tree/noperl/$tool"; done
+printf '#!/bin/sh\ncase "$1" in -m) echo x86_64 ;; *) echo Linux ;; esac\n' > "$tree/noperl/uname"; chmod +x "$tree/noperl/uname"
+out="$(PATH="$tree/noperl" "$BASH" "$here/../ffmpeg/build.sh" --work "$tree/noperl-work" --out "$tree/noperl-out" 2>&1)"; rc=$?
+if [ "$rc" -ne 0 ] && contains "$out" "'perl' not found in PATH"; then
+  pass "ffmpeg/build.sh preflight fails naming perl when perl is missing"
+else
+  fail "ffmpeg/build.sh preflight fails naming perl when perl is missing" "rc=$rc $out"
 fi
 
 placeholder_case ios-kit-test "Test Case '-[Placeholder.Placeholder testNotCreatedYet]' passed (0.001 seconds)."
@@ -366,7 +382,7 @@ stub_script ffmpeg/smoke_test.sh 'echo "PASS stub_smoke"'
 # Stub build tools, so the case does not depend on the node's toolchain (suite.sh fails without it).
 toolstubs="$work/tool-stub-bin"
 mkdir -p "$toolstubs"
-for tool in git curl make cmake meson ninja pkg-config nasm; do
+for tool in git curl make perl cmake meson ninja pkg-config nasm; do
   printf '#!/usr/bin/env bash\nexit 0\n' > "$toolstubs/$tool"
   chmod +x "$toolstubs/$tool"
 done
