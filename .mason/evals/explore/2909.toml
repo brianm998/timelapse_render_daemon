@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+task = 2909
+project = "trd"
+head = "8578695bbe3c29352002646d122770cfde0bc773"
+step = "explore"
+title = "ffmpeg-smoke passes without building when meson and ninja are missing, and caches no ffmpeg step"
+body = """
+## Goal
+`ffmpeg-smoke` builds and smoke-tests ffmpeg on the node, or fails. It never passes without having built anything. A warm run reuses the cached ffmpeg step instead of compiling it again.
+
+## Context
+Since 2026-11-28 `ffmpeg-smoke` takes 0 s on the node: `v3/scripts/suite.sh:133-139` checks for `git curl make cmake meson ninja`, and when one is missing prints `ffmpeg-smoke: build toolchain missing on this node: ...` and `PASS ffmpeg-smoke_skipped_toolchain_missing`, then `exit 0` (tasks 1366 and 1401 are where it began). The node (marmot) has no meson or ninja, so every change under `v3/ffmpeg/**` (`.mason/mason.toml`, `[impact]`: `"v3/ffmpeg/**" = ["ffmpeg-smoke"]`) is marked tested although nothing ran. GitHub's `v3-ffmpeg.yml` still builds ffmpeg, so the gap is the MASON check.
+
+Adding `ffmpeg` to `CACHE_STEPS` (`v3/ffmpeg/lib/common.sh:127`) is not enough, for two reasons found on `origin/develop`:
+- The ffmpeg step installs into its own prefix, `FFMPEG_PREFIX="$PREFIX-ffmpeg"` (`v3/ffmpeg/build.sh:148`). `cache_snapshot`, `cache_save` and `cache_restore` (`common.sh:158-199`) only look at `$PREFIX`, so for this step the saved file list is empty and `cache_save` returns without saving, and nothing is warned.
+- `package_target` reads `$BUILD_DIR/ffmpeg/config.h` (`build.sh:178`) to write BUILDINFO. A restored step has no build directory, so that read fails.
+
+The five dependency steps are already cached (`CACHE_STEPS=" x264 x265 dav1d svtav1 libvpx "`), so a warm run today rebuilds only the ffmpeg step.
+
+## Coordinate
+Filed as proposed: the owner approves it (`mason task approve`) once meson, ninja, nasm and pkg-config are installed on the node (marmot); they were not installed there on 2026-12-14. Until then this change turns `ffmpeg-smoke` red on every change under `v3/ffmpeg/**`, which is right, but the task could not get a green test step. The build's own macOS hint is `brew install nasm pkgconf meson ninja cmake` (`v3/ffmpeg/build.sh:89`); `nasm` and """
+expect = ["The result takes the owner's correction into account: The earlier land rounds reused the CI result of batch #1592, whose jobs never got a runner, so it is not a real red. The code needs no change. Make sure this round gets a new CI run. The owner has installed meson and ninja on marmot, so ffmpeg-smoke should now build instead of failing with toolchain"]
