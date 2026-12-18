@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Timelapse Render Daemon contributors
 task = 2909
 project = "trd"
 head = "8578695bbe3c29352002646d122770cfde0bc773"
