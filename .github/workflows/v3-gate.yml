@@ -224,7 +224,7 @@ jobs:
 
   ios:
     name: ios
-    runs-on: macos-15
+    runs-on: xcode-27
     steps:
       - uses: actions/checkout@v5
       - name: Is the iOS project present
@@ -239,7 +239,7 @@ jobs:
       - uses: maxim-lobanov/setup-xcode@v1
         if: steps.present.outputs.exists == 'true'
         with:
-          xcode-version: latest-stable
+          xcode-version: "27.2"
       - name: Install xcodegen
         if: steps.present.outputs.exists == 'true'
         run: brew install xcodegen
@@ -257,7 +257,7 @@ jobs:
           - os: ubuntu-24.04
             kind: kotlin
             script: v3/clients/kotlin/scripts/contract-test.sh
-          - os: macos-15
+          - os: xcode-27
             kind: ios
             script: v3/ios/scripts/contract-test.sh
     steps:
@@ -287,7 +287,7 @@ jobs:
       - uses: maxim-lobanov/setup-xcode@v1
         if: steps.present.outputs.exists == 'true' && matrix.kind == 'ios'
         with:
-          xcode-version: latest-stable
+          xcode-version: "27.2"
       - name: Contract test
         if: steps.present.outputs.exists == 'true'
         env:
